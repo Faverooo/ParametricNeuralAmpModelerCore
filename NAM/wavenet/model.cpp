@@ -43,10 +43,10 @@ nam::wavenet::detail::Head::Head(const HeadParams& params)
   }
 }
 
-void nam::wavenet::detail::Head::set_weights_(std::vector<float>::iterator& weights)
+void nam::wavenet::detail::Head::set_weights_(std::vector<float>::iterator& weights, std::optional<std::vector<float>::iterator> end)
 {
   for (size_t i = 0; i < _convs.size(); i++)
-    _convs[i].set_weights_(weights);
+    _convs[i].set_weights_(weights, end);
 }
 
 void nam::wavenet::detail::Head::SetMaxBufferSize(const int maxBufferSize)
@@ -149,35 +149,35 @@ void nam::wavenet::detail::Layer::SetMaxBufferSize(const int maxBufferSize)
     this->_head1x1_post_film->SetMaxBufferSize(maxBufferSize);
 }
 
-void nam::wavenet::detail::Layer::set_weights_(std::vector<float>::iterator& weights)
+void nam::wavenet::detail::Layer::set_weights_(std::vector<float>::iterator& weights, std::optional<std::vector<float>::iterator> end)
 {
-  this->_conv.set_weights_(weights);
-  this->_input_mixin.set_weights_(weights);
+  this->_conv.set_weights_(weights, end);
+  this->_input_mixin.set_weights_(weights, end);
   if (this->_layer1x1)
   {
-    this->_layer1x1->set_weights_(weights);
+    this->_layer1x1->set_weights_(weights, end);
   }
   if (this->_head1x1)
   {
-    this->_head1x1->set_weights_(weights);
+    this->_head1x1->set_weights_(weights, end);
   }
   // Set weights for FiLM objects
   if (this->_conv_pre_film)
-    this->_conv_pre_film->set_weights_(weights);
+    this->_conv_pre_film->set_weights_(weights, end);
   if (this->_conv_post_film)
-    this->_conv_post_film->set_weights_(weights);
+    this->_conv_post_film->set_weights_(weights, end);
   if (this->_input_mixin_pre_film)
-    this->_input_mixin_pre_film->set_weights_(weights);
+    this->_input_mixin_pre_film->set_weights_(weights, end);
   if (this->_input_mixin_post_film)
-    this->_input_mixin_post_film->set_weights_(weights);
+    this->_input_mixin_post_film->set_weights_(weights, end);
   if (this->_activation_pre_film)
-    this->_activation_pre_film->set_weights_(weights);
+    this->_activation_pre_film->set_weights_(weights, end);
   if (this->_activation_post_film)
-    this->_activation_post_film->set_weights_(weights);
+    this->_activation_post_film->set_weights_(weights, end);
   if (this->_layer1x1_post_film)
-    this->_layer1x1_post_film->set_weights_(weights);
+    this->_layer1x1_post_film->set_weights_(weights, end);
   if (this->_head1x1_post_film)
-    this->_head1x1_post_film->set_weights_(weights);
+    this->_head1x1_post_film->set_weights_(weights, end);
 }
 
 void nam::wavenet::detail::Layer::Process(const Eigen::MatrixXf& input, const Eigen::MatrixXf& condition,
@@ -411,6 +411,8 @@ nam::wavenet::detail::LayerArray::LayerArray(const LayerArrayParams& params)
 , _head_output_size(params.head1x1_params.active ? params.head1x1_params.out_channels : params.bottleneck)
 {
   const size_t num_layers = params.dilations.size();
+  if (num_layers == 0)
+    throw std::invalid_argument("WaveNet layer arrays require at least one layer.");
   for (size_t i = 0; i < num_layers; i++)
   {
     const int kernel_size = params.kernel_sizes[i];
@@ -570,12 +572,12 @@ const Eigen::MatrixXf& nam::wavenet::detail::LayerArray::GetHeadOutputs() const
 }
 
 
-void nam::wavenet::detail::LayerArray::set_weights_(std::vector<float>::iterator& weights)
+void nam::wavenet::detail::LayerArray::set_weights_(std::vector<float>::iterator& weights, std::optional<std::vector<float>::iterator> end)
 {
-  this->_rechannel.set_weights_(weights);
+  this->_rechannel.set_weights_(weights, end);
   for (size_t i = 0; i < this->_layers.size(); i++)
-    this->_layers[i].set_weights_(weights);
-  this->_head_rechannel.set_weights_(weights);
+    this->_layers[i].set_weights_(weights, end);
+  this->_head_rechannel.set_weights_(weights, end);
 }
 
 long nam::wavenet::detail::LayerArray::_get_channels() const
@@ -634,29 +636,21 @@ nam::wavenet::WaveNet::WaveNet(const int in_channels,
   else if (head_params.has_value())
     throw std::runtime_error("WaveNet: head configuration provided but with_head is false");
 
+  const int conditionChannels = this->_condition_dsp != nullptr
+    ? this->_condition_dsp->NumOutputChannels() : this->_get_condition_dim();
+  int inputChannels = this->_get_condition_dim();
   for (size_t i = 0; i < layer_array_params.size(); i++)
   {
-    // Quick assert that the condition_dsp will output compatibly with this layer array
-    if (this->_condition_dsp != nullptr)
-    {
-      if (layer_array_params[i].condition_size != this->_condition_dsp->NumOutputChannels())
-      {
-        std::stringstream ss;
-        ss << "condition_size of layer " << i << " (" << layer_array_params[i].condition_size
-           << ") doesn't match output channels of condition DSP (" << this->_condition_dsp->NumOutputChannels()
-           << "!\n";
-        throw std::runtime_error(ss.str().c_str());
-      }
-    }
-    this->_layer_arrays.push_back(nam::wavenet::detail::LayerArray(layer_array_params[i]));
-    if (i > 0)
-      if (layer_array_params[i].channels != layer_array_params[i - 1].head_size)
-      {
-        std::stringstream ss;
-        ss << "channels of layer " << i << " (" << layer_array_params[i].channels
-           << ") doesn't match head_size of preceding layer (" << layer_array_params[i - 1].head_size << "!\n";
-        throw std::runtime_error(ss.str().c_str());
-      }
+    const auto& params = layer_array_params[i];
+    if (params.condition_size != conditionChannels)
+      throw std::invalid_argument("WaveNet layer array condition_size does not match the conditioning signal.");
+    if (params.input_size != inputChannels)
+      throw std::invalid_argument("WaveNet layer array input_size does not match the input signal.");
+    const int headInputChannels = params.head1x1_params.active ? params.head1x1_params.out_channels : params.bottleneck;
+    if (i > 0 && headInputChannels != layer_array_params[i - 1].head_size)
+      throw std::invalid_argument("WaveNet layer array head input does not match the previous head output.");
+    this->_layer_arrays.emplace_back(params);
+    inputChannels = params.channels;
   }
   this->set_weights_(weights);
 
@@ -670,26 +664,16 @@ nam::wavenet::WaveNet::WaveNet(const int in_channels,
 
 void nam::wavenet::WaveNet::set_weights_(std::vector<float>& weights)
 {
-  std::vector<float>::iterator it = weights.begin();
-  // Note: condition_dsp already has its own weights from construction,
-  // so we don't need to set its weights here.
-  for (size_t i = 0; i < this->_layer_arrays.size(); i++)
-    this->_layer_arrays[i].set_weights_(it);
+  auto it = weights.begin();
+  const auto end = weights.end();
+  // condition_dsp receives its own weights during construction.
+  for (auto& layerArray : this->_layer_arrays)
+    layerArray.set_weights_(it, end);
   if (this->_post_stack_head != nullptr)
-    this->_post_stack_head->set_weights_(it);
-  this->_head_scale = *(it++); // TODO `LayerArray.absorb_head_scale()`
-  if (it != weights.end())
-  {
-    std::stringstream ss;
-    for (size_t i = 0; i < weights.size(); i++)
-      if (weights[i] == *it)
-      {
-        ss << "Weight mismatch: assigned " << i + 1 << " weights, but " << weights.size() << " were provided.";
-        throw std::runtime_error(ss.str().c_str());
-      }
-    ss << "Weight mismatch: provided " << weights.size() << " weights, but the model expects more.";
-    throw std::runtime_error(ss.str().c_str());
-  }
+    this->_post_stack_head->set_weights_(it, end);
+  if (end - it != 1)
+    throw std::runtime_error("Weight mismatch: WaveNet requires exactly one remaining head scale weight.");
+  this->_head_scale = *it;
 }
 
 void nam::wavenet::WaveNet::SetMaxBufferSize(const int maxBufferSize)
@@ -1364,6 +1348,8 @@ void nam::wavenet::detail::Layer::SetKnobValues(const Eigen::VectorXf& values)
   film.scale.array() += 1.0f;
   film.shift.noalias() = film.shiftWeights * values;
   film.shift += film.bias;
+  // The network's steady-state history depends on the knob values.
+  _conv.InvalidateCachedPrewarmState();
 }
 
 void nam::wavenet::WaveNet::ConfigureKnobFilm(std::vector<detail::KnobFilm> films,

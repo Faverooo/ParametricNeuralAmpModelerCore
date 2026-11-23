@@ -8,6 +8,14 @@ namespace nam
 {
 // Conv1D =====================================================================
 
+void Conv1D::set_weights_(std::vector<float>::iterator& weights, std::optional<std::vector<float>::iterator> end)
+{
+  const auto count = get_num_weights();
+  if (end && *end - weights < count)
+    throw std::runtime_error("Weight mismatch: WaveNet weights ended inside a convolution.");
+  set_weights_(weights);
+}
+
 void Conv1D::set_weights_(std::vector<float>::iterator& weights)
 {
   _has_cached_prewarm_state = false;
@@ -58,6 +66,8 @@ void Conv1D::set_weights_(std::vector<float>::iterator& weights)
 void Conv1D::set_size_(const int in_channels, const int out_channels, const int kernel_size, const bool do_bias,
                        const int _dilation, const int groups)
 {
+  if (groups <= 0)
+    throw std::invalid_argument("Conv1D requires a positive group count.");
   // Validate that channels divide evenly by groups
   if (in_channels % groups != 0)
   {

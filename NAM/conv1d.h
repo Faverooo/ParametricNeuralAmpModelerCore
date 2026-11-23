@@ -1,5 +1,6 @@
 #pragma once
 
+#include <optional>
 #include <Eigen/Dense>
 #include <vector>
 #include "ring_buffer.h"
@@ -39,6 +40,7 @@ public:
   /// \brief Set the parameters (weights) of this module
   /// \param weights Iterator to the weights vector. Will be advanced as weights are consumed.
   void set_weights_(std::vector<float>::iterator& weights);
+  void set_weights_(std::vector<float>::iterator& weights, std::optional<std::vector<float>::iterator> end);
 
   /// \brief Set the size parameters of the convolution
   /// \param in_channels Number of input channels
@@ -119,6 +121,7 @@ public:
 
   /// \brief Check whether a steady-state prewarm sample has been cached
   bool HasCachedPrewarmState() const { return _has_cached_prewarm_state; }
+  void InvalidateCachedPrewarmState() { _has_cached_prewarm_state = false; }
 
   /// \brief Restore the input history from the cached steady-state sample
   void PrewarmFromCache();

@@ -310,6 +310,8 @@ void nam::Buffer::_advance_input_buffer_(const int num_frames)
 
 nam::Conv1x1::Conv1x1(const int in_channels, const int out_channels, const bool _bias, const int groups)
 {
+  if (groups <= 0)
+    throw std::invalid_argument("Conv1x1 requires a positive group count.");
   // Validate that channels divide evenly by groups
   if (in_channels % groups != 0)
   {
@@ -358,6 +360,15 @@ nam::Conv1x1::Conv1x1(const int in_channels, const int out_channels, const bool 
 void nam::Conv1x1::SetMaxBufferSize(const int maxBufferSize)
 {
   _output.resize(get_out_channels(), maxBufferSize);
+}
+
+void nam::Conv1x1::set_weights_(std::vector<float>::iterator& weights, std::optional<std::vector<float>::iterator> end)
+{
+  const auto matrixWeights = _is_depthwise ? _depthwise_weight.size() : _weight.size() / _num_groups;
+  const auto count = matrixWeights + (_do_bias ? _bias.size() : 0);
+  if (end && *end - weights < count)
+    throw std::runtime_error("Weight mismatch: WaveNet weights ended inside a convolution.");
+  set_weights_(weights);
 }
 
 void nam::Conv1x1::set_weights_(std::vector<float>::iterator& weights)

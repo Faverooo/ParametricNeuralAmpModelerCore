@@ -78,6 +78,11 @@ int main(int argc, char** argv)
       maxDifference = std::max(maxDifference, double(std::abs(changed[i] - initial[i])));
     }
     check(maxDifference > 1e-5, "FiLM did not affect the output");
+    auto fresh = nam::ParametricModel::Load(argv[2]);
+    check(fresh.SetControls(std::array<float, 1>{10.0f}), "Valid dial rejected on the fresh model");
+    const auto freshRender = render(fresh.Audio());
+    for (size_t i = 0; i < changed.size(); ++i)
+      check(std::abs(changed[i] - freshRender[i]) < 1e-6, "Reset reused prewarm samples for an earlier dial setting");
     const auto reject = [&](const nlohmann::json& invalid, const char* message)
     {
       {
@@ -90,9 +95,22 @@ int main(int argc, char** argv)
       check(rejected, message);
     };
 
+    auto equivalent = document;
+    equivalent["version"] = 1.0;
+    {
+      std::ofstream output(argv[2]);
+      check(bool(output << equivalent), "Cannot write equivalent PNAM version");
+    }
+    check(nam::ParametricModel::Load(argv[2]).Controls().size() == controls.size(),
+          "Equivalent numeric PNAM version rejected");
+
     auto invalid = document;
-    invalid["version"] = 1.0;
-    reject(invalid, "Noninteger PNAM version accepted");
+    invalid["version"] = 1.5;
+    reject(invalid, "Fractional PNAM version accepted");
+    invalid["version"] = "1";
+    reject(invalid, "String PNAM version accepted");
+    invalid["version"] = true;
+    reject(invalid, "Boolean PNAM version accepted");
     invalid = document;
     invalid["controls"][0]["min"] = -3.0e38;
     invalid["controls"][0]["max"] = 3.0e38;

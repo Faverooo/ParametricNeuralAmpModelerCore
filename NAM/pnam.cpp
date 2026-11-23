@@ -49,7 +49,8 @@ nam::ParametricModel nam::ParametricModel::Load(const std::filesystem::path& pat
   if (!file)
     throw std::runtime_error("Cannot open PNAM file: " + path.string());
   const auto document = json::parse(file);
-  if (document.at("format") != "pnam" || !document.at("version").is_number_integer() || document.at("version") != 1)
+  const auto& version = document.at("version");
+  if (document.at("format") != "pnam" || !version.is_number() || version != 1)
     throw std::invalid_argument("Unsupported PNAM format or version");
 
   std::vector<ParametricControl> controls;

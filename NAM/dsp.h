@@ -1,5 +1,6 @@
 #pragma once
 
+#include <optional>
 #include <atomic>
 #include <filesystem>
 #include <iterator>
@@ -310,6 +311,7 @@ public:
   /// \brief Set the parameters (weights) of this module
   /// \param weights Iterator to the weights vector. Will be advanced as weights are consumed.
   void set_weights_(std::vector<float>::iterator& weights);
+  void set_weights_(std::vector<float>::iterator& weights, std::optional<std::vector<float>::iterator> end);
 
   /// \brief Process input and return output matrix
   ///

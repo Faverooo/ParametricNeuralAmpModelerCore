@@ -1,5 +1,6 @@
 #pragma once
 
+#include <optional>
 #include <Eigen/Dense>
 #include <cassert>
 #include <vector>
@@ -53,7 +54,10 @@ public:
 
   /// \brief Set the parameters (weights) of this module
   /// \param weights Iterator to the weights vector. Will be advanced as weights are consumed.
-  void set_weights_(std::vector<float>::iterator& weights) { _cond_to_scale_shift.set_weights_(weights); }
+  void set_weights_(std::vector<float>::iterator& weights, std::optional<std::vector<float>::iterator> end = std::nullopt)
+  {
+    _cond_to_scale_shift.set_weights_(weights, end);
+  }
 
   /// \brief Get the condition dimension
   /// \return Size of the conditioning input

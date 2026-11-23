@@ -1,5 +1,6 @@
 #pragma once
 
+#include <optional>
 #include "params.h"
 
 #include <memory>
@@ -169,7 +170,7 @@ public:
 
   /// \brief Set the parameters (weights) of this module
   /// \param weights Iterator to the weights vector. Will be advanced as weights are consumed.
-  void set_weights_(std::vector<float>::iterator& weights);
+  void set_weights_(std::vector<float>::iterator& weights, std::optional<std::vector<float>::iterator> end = std::nullopt);
 
   /// \brief Process a block of frames
   ///
@@ -343,7 +344,7 @@ public:
 
   /// \brief Set the parameters (weights) of this module
   /// \param it Iterator to the weights vector. Will be advanced as weights are consumed.
-  void set_weights_(std::vector<float>::iterator& it);
+  void set_weights_(std::vector<float>::iterator& weights, std::optional<std::vector<float>::iterator> end = std::nullopt);
 
   /// \brief Get the "zero-indexed" receptive field
   ///
@@ -387,7 +388,7 @@ class Head
 public:
   explicit Head(const HeadParams& params);
 
-  void set_weights_(std::vector<float>::iterator& weights);
+  void set_weights_(std::vector<float>::iterator& weights, std::optional<std::vector<float>::iterator> end = std::nullopt);
   void SetMaxBufferSize(int maxBufferSize);
   long receptive_field() const;
   int in_channels() const { return _in_channels; }
