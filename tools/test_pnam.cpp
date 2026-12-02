@@ -118,6 +118,9 @@ int main(int argc, char** argv)
     invalid = document;
     invalid["output_trim_db"] = 25;
     reject(invalid, "Out-of-range PNAM output trim accepted");
+    invalid = document;
+    invalid["base_nam"]["weights"][0] = 1.0e40;
+    reject(invalid, "Base weight outside the finite float range accepted");
     std::cout << "PNAM loader, dial mapping and WaveNet render passed\n";
     return 0;
   }

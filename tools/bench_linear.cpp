@@ -2,10 +2,13 @@
 
 #include <algorithm>
 #include <chrono>
+#include <charconv>
 #include <cmath>
 #include <cstdlib>
+#include <cstring>
 #include <iomanip>
 #include <iostream>
+#include <limits>
 #include <numeric>
 #include <string>
 #include <vector>
@@ -62,7 +65,7 @@ bool verify_impulse_response(const int taps, const int callback_size, const int 
 void run(const int taps, const int callback_size, const int sample_rate, const double seconds,
          const nam::LinearImplementation implementation, const bool cold_cache)
 {
-  constexpr int max_callback_size = 512;
+  const int max_callback_size = std::max(512, callback_size);
   auto weights = make_weights(taps);
   nam::Linear model(1, 1, taps, false, weights, sample_rate, implementation);
   model.Reset(sample_rate, max_callback_size);
@@ -108,14 +111,38 @@ void run(const int taps, const int callback_size, const int sample_rate, const d
 int main(int argc, char** argv)
 {
   const int sample_rate = 48000;
-  const double seconds = argc > 3 ? std::atof(argv[3]) : 2.0;
+  int tap_count = 0;
+  int callback_size = 0;
+  const auto positive_integer = [](const char* text, int& value) {
+    const auto* end = text + std::strlen(text);
+    const auto result = std::from_chars(text, end, value);
+    return result.ec == std::errc{} && result.ptr == end && value > 0;
+  };
+  if ((argc > 1 && !positive_integer(argv[1], tap_count))
+      || (argc > 2 && !positive_integer(argv[2], callback_size))
+      || callback_size > (std::numeric_limits<int>::max() - tap_count) / 2)
+  {
+    std::cerr << "Tap and callback sizes must be positive integers with a representable combined length.\n";
+    return 1;
+  }
+  double seconds = 2.0;
+  if (argc > 3)
+  {
+    char* end = nullptr;
+    seconds = std::strtod(argv[3], &end);
+    if (end == argv[3] || *end != '\0' || !(seconds > 0.0 && seconds * sample_rate <= std::numeric_limits<int>::max()))
+    {
+      std::cerr << "Duration must be positive and produce a representable sample count.\n";
+      return 1;
+    }
+  }
   const nam::LinearImplementation implementation =
     argc > 4 && std::string(argv[4]) == "direct" ? nam::LinearImplementation::Direct : nam::LinearImplementation::FFT;
   const bool cold_cache = argc > 5 && std::string(argv[5]) == "cold";
   const bool verify = argc > 5 && std::string(argv[5]) == "verify";
-  const std::vector<int> taps = argc > 1 ? std::vector<int>{std::atoi(argv[1])}
+  const std::vector<int> taps = argc > 1 ? std::vector<int>{tap_count}
                                          : std::vector<int>{1024, 2048, 4096, 8192, 48000, 240000, 1200000, 2880000};
-  const std::vector<int> callbacks = argc > 2 ? std::vector<int>{std::atoi(argv[2])} : std::vector<int>{32, 64, 128};
+  const std::vector<int> callbacks = argc > 2 ? std::vector<int>{callback_size} : std::vector<int>{32, 64, 128};
 
   if (verify)
     return verify_impulse_response(taps.front(), callbacks.front(), sample_rate) ? 0 : 1;

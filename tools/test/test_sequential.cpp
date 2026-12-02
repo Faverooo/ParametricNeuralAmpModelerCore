@@ -70,10 +70,10 @@ std::vector<NAM_SAMPLE> make_input(const int num_samples)
 }
 
 std::vector<NAM_SAMPLE> process_model(nam::DSP& dsp, const std::vector<NAM_SAMPLE>& input,
-                                      const std::vector<int>& chunk_sizes)
+                                      const std::vector<int>& chunk_sizes, double sample_rate = 48000.0)
 {
   const int max_chunk = *std::max_element(chunk_sizes.begin(), chunk_sizes.end());
-  dsp.Reset(48000.0, max_chunk);
+  dsp.Reset(sample_rate, max_chunk);
 
   std::vector<NAM_SAMPLE> output(input.size(), (NAM_SAMPLE)0.0);
   size_t offset = 0;
@@ -94,11 +94,11 @@ std::vector<NAM_SAMPLE> process_model(nam::DSP& dsp, const std::vector<NAM_SAMPL
 
 std::vector<NAM_SAMPLE> process_models_in_series(nam::DSP& first, nam::DSP& second,
                                                  const std::vector<NAM_SAMPLE>& input,
-                                                 const std::vector<int>& chunk_sizes)
+                                                 const std::vector<int>& chunk_sizes, double sample_rate)
 {
   const int max_chunk = *std::max_element(chunk_sizes.begin(), chunk_sizes.end());
-  first.Reset(48000.0, max_chunk);
-  second.Reset(48000.0, max_chunk);
+  first.Reset(sample_rate, max_chunk);
+  second.Reset(sample_rate, max_chunk);
 
   std::vector<NAM_SAMPLE> intermediate(max_chunk, (NAM_SAMPLE)0.0);
   std::vector<NAM_SAMPLE> output(input.size(), (NAM_SAMPLE)0.0);
@@ -156,6 +156,13 @@ void test_sequential_loads_canonical_container_envelope()
   assert(returned_config.weights.empty());
   assert(returned_config.expected_sample_rate == 48000.0);
   assert(dsp->GetExpectedSampleRate() == 48000.0);
+  assert(dsp->SupportsArbitrarySampleRate());
+
+  std::vector<std::unique_ptr<nam::DSP>> mixed;
+  mixed.push_back(nam::get_dsp(make_linear_model({1.0f}, 1)));
+  mixed.push_back(std::make_unique<nam::DSP>(1, 1, 48000.0));
+  nam::sequential::SequentialModel fixed_rate(std::move(mixed), 48000.0);
+  assert(!fixed_rate.SupportsArbitrarySampleRate());
 }
 
 void test_sequential_loads_from_file_path()
@@ -181,11 +188,13 @@ void test_sequential_process_matches_manual_series()
 
   const auto input = make_input(257);
   const std::vector<int> chunks{1, 7, 32, 5, 64};
-  const auto actual = process_model(*sequential, input, chunks);
-  const auto expected = process_models_in_series(*first, *second, input, chunks);
-
-  for (size_t i = 0; i < input.size(); ++i)
-    assert(std::abs(actual[i] - expected[i]) < 1.0e-7);
+  for (const double sample_rate : {48000.0, 44100.0})
+  {
+    const auto actual = process_model(*sequential, input, chunks, sample_rate);
+    const auto expected = process_models_in_series(*first, *second, input, chunks, sample_rate);
+    for (size_t i = 0; i < input.size(); ++i)
+      assert(std::abs(actual[i] - expected[i]) < 1.0e-7);
+  }
 }
 
 void test_sequential_process_is_realtime_safe_after_warmup()

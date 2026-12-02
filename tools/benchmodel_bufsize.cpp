@@ -1,4 +1,5 @@
 #include <iostream>
+#include <charconv>
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
@@ -11,6 +12,13 @@ using std::chrono::duration;
 using std::chrono::duration_cast;
 using std::chrono::high_resolution_clock;
 using std::chrono::microseconds;
+
+bool parse_positive_int(const char* text, int& value)
+{
+  const auto* end = text + std::strlen(text);
+  const auto result = std::from_chars(text, end, value);
+  return result.ec == std::errc{} && result.ptr == end && value > 0;
+}
 
 /* A version of benchmodel that accepts an arbitrary buffer size between 1 and 4096.
  * Useful for testing the effect of smaller/larger buffers on performance.
@@ -25,8 +33,14 @@ int main(int argc, char* argv[])
   }
 
   const char* modelPath = argv[1];
-  const int bufferSize = std::atoi(argv[2]);
+  int bufferSize = 0;
+  if (!parse_positive_int(argv[2], bufferSize) || bufferSize > 4096)
+  {
+    std::cerr << "Buffer size must be between 1 and 4096\n";
+    return 1;
+  }
   int numIterations = 5;
+  bool hasIterations = false;
   bool useFastTanh = true;
 
   for (int i = 3; i < argc; i++)
@@ -34,13 +48,14 @@ int main(int argc, char* argv[])
     if (std::strcmp(argv[i], "--no-fast-tanh") == 0)
       useFastTanh = false;
     else
-      numIterations = std::atoi(argv[i]);
-  }
-
-  if (bufferSize <= 0 || bufferSize > 4096)
-  {
-    std::cerr << "Buffer size must be between 1 and 4096\n";
-    exit(1);
+    {
+      if (hasIterations || !parse_positive_int(argv[i], numIterations))
+      {
+        std::cerr << "Provide a single positive integer for the number of iterations\n";
+        return 1;
+      }
+      hasIterations = true;
+    }
   }
 
   if (useFastTanh)
@@ -57,7 +72,8 @@ int main(int argc, char* argv[])
     exit(1);
   }
 
-  model->Reset(model->GetExpectedSampleRate(), bufferSize);
+  const auto modelSampleRate = model->GetExpectedSampleRate();
+  model->Reset(modelSampleRate > 0 ? modelSampleRate : 48000.0, bufferSize);
 
   // Process 2 seconds of audio
   const size_t totalSamples = 48000 * 2;

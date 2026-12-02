@@ -1,8 +1,9 @@
-#include <algorithm> // std::max_element
 #include <algorithm>
 #include <cmath> // pow, tanh, expf
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -10,6 +11,16 @@
 #include "dsp.h"
 #include "registry.h"
 #include "convnet.h"
+
+namespace
+{
+int max_dilation(const std::vector<int>& dilations)
+{
+  if (dilations.empty() || std::any_of(dilations.begin(), dilations.end(), [](int dilation) { return dilation <= 0; }))
+    throw std::invalid_argument("ConvNet needs positive dilations and at least one block.");
+  return *std::max_element(dilations.begin(), dilations.end());
+}
+} // namespace
 
 nam::convnet::BatchNorm::BatchNorm(const int dim, std::vector<float>::iterator& weights)
 {
@@ -177,9 +188,17 @@ nam::convnet::ConvNet::ConvNet(const int in_channels, const int out_channels, co
                                const std::vector<int>& dilations, const bool batchnorm,
                                const activations::ActivationConfig& activation_config, std::vector<float>& weights,
                                const double expected_sample_rate, const int groups)
-: Buffer(in_channels, out_channels, *std::max_element(dilations.begin(), dilations.end()), expected_sample_rate)
+: Buffer(in_channels, out_channels, max_dilation(dilations), expected_sample_rate)
 {
-  this->_verify_weights(channels, dilations, batchnorm, weights.size());
+  this->_verify_weights(channels, dilations, batchnorm, weights.size(), groups);
+  mPrewarmSamples = 1;
+  for (const int dilation : dilations)
+  {
+    if (dilation > std::numeric_limits<int>::max() - mPrewarmSamples)
+      throw std::invalid_argument("ConvNet receptive field is too large.");
+    mPrewarmSamples += dilation;
+  }
+
   this->_blocks.resize(dilations.size());
   std::vector<float>::iterator it = weights.begin();
   // First block takes in_channels input, subsequent blocks take channels input
@@ -196,10 +215,6 @@ nam::convnet::ConvNet::ConvNet(const int in_channels, const int out_channels, co
 
   if (it != weights.end())
     throw std::runtime_error("Didn't touch all the weights when initializing ConvNet");
-
-  mPrewarmSamples = 1;
-  for (size_t i = 0; i < dilations.size(); i++)
-    mPrewarmSamples += dilations[i];
 }
 
 
@@ -278,9 +293,25 @@ void nam::convnet::ConvNet::process(NAM_SAMPLE** input, NAM_SAMPLE** output, con
 }
 
 void nam::convnet::ConvNet::_verify_weights(const int channels, const std::vector<int>& dilations, const bool batchnorm,
-                                            const size_t actual_weights)
+                                            const size_t actual_weights, const int groups)
 {
-  // TODO
+  const auto in_channels = NumInputChannels();
+  if (channels <= 0 || groups <= 0 || in_channels % groups != 0 || channels % groups != 0)
+    throw std::invalid_argument("Invalid ConvNet channel or group count.");
+
+  uint64_t remaining = actual_weights;
+  const auto consume = [&remaining](uint64_t count, uint64_t repetitions = 1) {
+    if (repetitions > remaining / count)
+      throw std::invalid_argument("Invalid ConvNet weight count.");
+    remaining -= count * repetitions;
+  };
+  const auto width = static_cast<uint64_t>(channels);
+  const auto affine_weights = batchnorm ? 4 * width + 1 : width;
+  consume(2 * width * (in_channels / groups) + affine_weights);
+  consume(2 * width * (channels / groups) + affine_weights, dilations.size() - 1);
+  consume(static_cast<uint64_t>(NumOutputChannels()) * (width + 1));
+  if (remaining != 0)
+    throw std::invalid_argument("Invalid ConvNet weight count.");
 }
 
 void nam::convnet::ConvNet::SetMaxBufferSize(const int maxBufferSize)

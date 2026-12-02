@@ -3,6 +3,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
@@ -209,6 +210,8 @@ nam::Buffer::Buffer(const int in_channels, const int out_channels, const int rec
 
 void nam::Buffer::_set_receptive_field(const int new_receptive_field)
 {
+  if (new_receptive_field < 0 || new_receptive_field > std::numeric_limits<int>::max() / _INPUT_BUFFER_SAFETY_FACTOR)
+    throw std::length_error("Input buffer receptive field is too large.");
   this->_set_receptive_field(new_receptive_field, _INPUT_BUFFER_SAFETY_FACTOR * new_receptive_field);
 };
 

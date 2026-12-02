@@ -26,6 +26,7 @@ public:
   void process(NAM_SAMPLE** input, NAM_SAMPLE** output, int num_frames) override;
   void prewarm() override;
   void Reset(double sampleRate, int maxBufferSize) override;
+  bool SupportsArbitrarySampleRate() override;
   void SetPrewarmOnReset(bool prewarmOnReset) override;
   int GetPrewarmSamples() override;
 

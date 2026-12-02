@@ -1,4 +1,6 @@
 #include <algorithm>
+#include <cstdint>
+#include <limits>
 #include <string>
 #include <vector>
 #include <memory>
@@ -26,6 +28,14 @@ nam::lstm::LSTMCell::LSTMCell(const int input_size, const int hidden_size, std::
     this->_xh[i + h_offset] = *(weights++);
   for (int i = 0; i < hidden_size; i++)
     this->_c[i] = *(weights++);
+  _initial_h = _xh.tail(hidden_size);
+  _initial_c = _c;
+}
+
+void nam::lstm::LSTMCell::reset_state()
+{
+  _xh.tail(_initial_h.size()) = _initial_h;
+  _c = _initial_c;
 }
 
 void nam::lstm::LSTMCell::process_(const Eigen::Ref<const Eigen::VectorXf>& x)
@@ -71,6 +81,28 @@ nam::lstm::LSTM::LSTM(const int in_channels, const int out_channels, const int n
                       const int hidden_size, std::vector<float>& weights, const double expected_sample_rate)
 : DSP(in_channels, out_channels, expected_sample_rate)
 {
+  if (input_size != in_channels || num_layers < 0 || hidden_size < 0
+      || (num_layers > 0 && hidden_size == 0)
+      || hidden_size > std::numeric_limits<int>::max() / 4
+      || input_size > std::numeric_limits<int>::max() - hidden_size)
+    throw std::invalid_argument("Invalid LSTM dimensions.");
+
+  uint64_t remaining = weights.size();
+  const auto consume = [&remaining](uint64_t count, uint64_t repetitions = 1) {
+    if (count > 0 && repetitions > remaining / count)
+      throw std::invalid_argument("Invalid LSTM weight count.");
+    remaining -= count * repetitions;
+  };
+  const uint64_t hidden = hidden_size;
+  if (num_layers > 0)
+  {
+    consume(4 * hidden * (input_size + hidden) + 6 * hidden);
+    consume(8 * hidden * hidden + 6 * hidden, num_layers - 1);
+  }
+  consume(static_cast<uint64_t>(out_channels) * (hidden + 1));
+  if (remaining != 0)
+    throw std::invalid_argument("Invalid LSTM weight count.");
+
   // Allocate input and output vectors
   this->_input.resize(input_size);
   this->_output.resize(out_channels);
@@ -98,6 +130,13 @@ nam::lstm::LSTM::LSTM(const int in_channels, const int out_channels, const int n
   }
 
   assert(it == weights.end());
+}
+
+void nam::lstm::LSTM::Reset(const double sampleRate, const int maxBufferSize)
+{
+  for (auto& layer : _layers)
+    layer.reset_state();
+  DSP::Reset(sampleRate, maxBufferSize);
 }
 
 void nam::lstm::LSTM::process(NAM_SAMPLE** input, NAM_SAMPLE** output, const int num_frames)

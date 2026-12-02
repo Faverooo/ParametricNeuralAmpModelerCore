@@ -1,6 +1,7 @@
 #pragma once
 
 #include <atomic>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <stdexcept>
@@ -30,8 +31,8 @@ class ContainerModel : public DSP, public SlimmableModel
 {
 public:
   /// \brief Constructor
-  /// \param submodels Vector of submodels sorted by max_value ascending
-  /// \param expected_sample_rate Expected sample rate in Hz
+  /// \param submodels Mono submodels sorted by max_value ascending
+  /// \param expected_sample_rate Expected sample rate in Hz, or -1 to infer it from the submodels
   ContainerModel(std::vector<Submodel> submodels, const double expected_sample_rate);
 
   void process(NAM_SAMPLE** input, NAM_SAMPLE** output, const int num_frames) override;
@@ -43,10 +44,12 @@ public:
   int GetPrewarmSamples() override;
 
 private:
+  static constexpr size_t no_submodel = std::numeric_limits<size_t>::max();
   size_t _get_index_for_slimmable_size(const double val) const;
 
   std::vector<Submodel> _submodels;
   std::atomic<size_t> _active_index{0};
+  std::atomic<size_t> _processing_index{no_submodel};
   std::mutex _slim_set_mutex;
 };
 

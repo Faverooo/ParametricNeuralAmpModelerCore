@@ -36,6 +36,7 @@ public:
   ///
   /// Accepts an Eigen::Ref so that a hidden-state view from another cell binds without copying.
   void process_(const Eigen::Ref<const Eigen::VectorXf>& x);
+  void reset_state();
 
 private:
   // Parameters
@@ -52,6 +53,8 @@ private:
 
   // Cell state
   Eigen::VectorXf _c;
+  Eigen::VectorXf _initial_h;
+  Eigen::VectorXf _initial_c;
 
   long _get_hidden_size() const { return this->_b.size() / 4; };
   long _get_input_size() const { return this->_xh.size() - this->_get_hidden_size(); };
@@ -83,6 +86,7 @@ public:
   /// \param output Output audio buffers
   /// \param num_frames Number of frames to process
   void process(NAM_SAMPLE** input, NAM_SAMPLE** output, const int num_frames) override;
+  void Reset(const double sampleRate, const int maxBufferSize) override;
 
   int GetPrewarmSamples() override;
 

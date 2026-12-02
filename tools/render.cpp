@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -16,8 +17,8 @@
 
 namespace
 {
-// Write mono 32-bit float WAV file (IEEE float format 3).
-bool SaveWavFloat32(const char* fileName, const float* samples, size_t numSamples, double sampleRate)
+// Write interleaved 32-bit float WAV data (IEEE float format 3).
+bool SaveWavFloat32(const char* fileName, const std::vector<float>& samples, uint16_t numChannels, uint32_t sampleRate)
 {
   std::ofstream out(fileName, std::ios::binary);
   if (!out.is_open())
@@ -26,7 +27,7 @@ bool SaveWavFloat32(const char* fileName, const float* samples, size_t numSample
     return false;
   }
 
-  const uint32_t dataSize = static_cast<uint32_t>(numSamples * sizeof(float));
+  const uint32_t dataSize = static_cast<uint32_t>(samples.size() * sizeof(float));
   const uint32_t chunkSize = 36 + dataSize;
 
   // RIFF header
@@ -40,13 +41,11 @@ bool SaveWavFloat32(const char* fileName, const float* samples, size_t numSample
   out.write(reinterpret_cast<const char*>(&fmtSize), 4);
   const uint16_t audioFormat = 3; // IEEE float
   out.write(reinterpret_cast<const char*>(&audioFormat), 2);
-  const uint16_t numChannels = 1;
   out.write(reinterpret_cast<const char*>(&numChannels), 2);
-  const uint32_t sr = static_cast<uint32_t>(sampleRate);
-  out.write(reinterpret_cast<const char*>(&sr), 4);
-  const uint32_t byteRate = sr * sizeof(float);
+  out.write(reinterpret_cast<const char*>(&sampleRate), 4);
+  const uint16_t blockAlign = static_cast<uint16_t>(sizeof(float) * numChannels);
+  const uint32_t byteRate = sampleRate * blockAlign;
   out.write(reinterpret_cast<const char*>(&byteRate), 4);
-  const uint16_t blockAlign = sizeof(float);
   out.write(reinterpret_cast<const char*>(&blockAlign), 2);
   const uint16_t bitsPerSample = 32;
   out.write(reinterpret_cast<const char*>(&bitsPerSample), 2);
@@ -54,8 +53,9 @@ bool SaveWavFloat32(const char* fileName, const float* samples, size_t numSample
   // data chunk
   out.write("data", 4);
   out.write(reinterpret_cast<const char*>(&dataSize), 4);
-  out.write(reinterpret_cast<const char*>(samples), dataSize);
+  out.write(reinterpret_cast<const char*>(samples.data()), dataSize);
 
+  out.close();
   return out.good();
 }
 
@@ -81,7 +81,7 @@ int main(int argc, char* argv[])
       }
       char* end = nullptr;
       slimValue = std::strtod(argv[i + 1], &end);
-      if (end == argv[i + 1] || *end != '\0' || slimValue < 0.0 || slimValue > 1.0)
+      if (end == argv[i + 1] || *end != '\0' || !std::isfinite(slimValue) || slimValue < 0.0 || slimValue > 1.0)
       {
         std::cerr << "Error: --slim value must be a number between 0.0 and 1.0\n";
         return 1;
@@ -136,16 +136,14 @@ int main(int argc, char* argv[])
   }
 
   const double expectedRate = model->GetExpectedSampleRate();
-  if (expectedRate > 0 && std::abs(inputSampleRate - expectedRate) > 0.5)
+  if (expectedRate > 0 && !model->SupportsArbitrarySampleRate() && std::abs(inputSampleRate - expectedRate) > 0.5)
   {
     std::cerr << "Error: Input WAV sample rate (" << inputSampleRate << " Hz) does not match model expected rate ("
               << expectedRate << " Hz)\n";
     return 1;
   }
 
-  const double sampleRate = expectedRate > 0 ? expectedRate : inputSampleRate;
-  const int bufferSize = 64;
-  model->Reset(sampleRate, bufferSize);
+  const double sampleRate = inputSampleRate;
 
   const int inChannels = model->NumInputChannels();
   const int outChannels = model->NumOutputChannels();
@@ -156,6 +154,18 @@ int main(int argc, char* argv[])
               << " input channels)\n";
     return 1;
   }
+  const auto bytesPerFrame = sizeof(float) * static_cast<size_t>(outChannels);
+  constexpr auto riffLimit = std::numeric_limits<uint32_t>::max();
+  if (outChannels <= 0 || bytesPerFrame > std::numeric_limits<uint16_t>::max()
+      || !(sampleRate >= 1.0 && sampleRate <= riffLimit / bytesPerFrame)
+      || inputAudio.size() > (riffLimit - 36) / bytesPerFrame)
+  {
+    std::cerr << "Error: output does not fit in a 32-bit float WAV file\n";
+    return 1;
+  }
+
+  const int bufferSize = 64;
+  model->Reset(sampleRate, bufferSize);
 
   std::vector<std::vector<NAM_SAMPLE>> inputBuffers(inChannels);
   std::vector<std::vector<NAM_SAMPLE>> outputBuffers(outChannels);
@@ -191,12 +201,13 @@ int main(int argc, char* argv[])
     model->process(inputPtrs.data(), outputPtrs.data(), static_cast<int>(toRead));
 
     for (size_t i = 0; i < toRead; i++)
-      outputAudio.push_back(static_cast<float>(outputBuffers[0][i]));
+      for (const auto& channel : outputBuffers)
+        outputAudio.push_back(static_cast<float>(channel[i]));
 
     readPos += toRead;
   }
 
-  if (!SaveWavFloat32(outputPath, outputAudio.data(), outputAudio.size(), sampleRate))
+  if (!SaveWavFloat32(outputPath, outputAudio, static_cast<uint16_t>(outChannels), static_cast<uint32_t>(sampleRate)))
   {
     return 1;
   }

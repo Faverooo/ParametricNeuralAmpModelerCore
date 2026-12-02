@@ -76,6 +76,8 @@ else()
 	)
 endif()
 add_executable(run_tests run_tests.cpp test/allocation_tracking.cpp ${NAM_SOURCES})
+find_package(Threads REQUIRED)
+target_link_libraries(run_tests PRIVATE Threads::Threads)
 # Compile run_tests without optimizations to ensure allocation tracking works correctly
 # Also ensure assertions are enabled (NDEBUG is not defined) so tests actually run
 set_target_properties(run_tests PROPERTIES COMPILE_OPTIONS "-O0")
@@ -118,6 +120,11 @@ else()
 		"$<$<CONFIG:DEBUG>:-Og;-ggdb;-Werror>"
 		"$<$<CONFIG:RELEASE>:-Ofast>"
 	)
+endif()
+
+# Keep NaN and infinity checks in the command-line parsers in Release builds.
+if (NOT MSVC)
+	set_source_files_properties(benchmodel.cpp bench_a2_fast.cpp render.cpp PROPERTIES COMPILE_FLAGS "-fno-finite-math-only")
 endif()
 
 # There's an error in eigen's

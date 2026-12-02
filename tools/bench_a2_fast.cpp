@@ -18,6 +18,7 @@
 #if defined(NAM_ENABLE_A2_FAST)
 
   #include <algorithm>
+  #include <charconv>
   #include <chrono>
   #include <cmath>
   #include <cstdlib>
@@ -26,6 +27,7 @@
   #include <fstream>
   #include <iomanip>
   #include <iostream>
+  #include <limits>
   #include <memory>
   #include <sstream>
   #include <string>
@@ -56,6 +58,25 @@ struct Options
 
 const char* kUsage = "Usage: bench_a2_fast [--buffer N] [--seconds S] [--iters I] [--slim V] <model.nam> ...\n";
 
+int parse_positive_int(const char* text)
+{
+  int value = 0;
+  const auto* end = text + std::strlen(text);
+  const auto result = std::from_chars(text, end, value);
+  if (result.ec != std::errc{} || result.ptr != end || value <= 0)
+    throw std::invalid_argument("Expected a positive integer");
+  return value;
+}
+
+double parse_number(const char* text)
+{
+  char* end = nullptr;
+  const double value = std::strtod(text, &end);
+  if (end == text || *end != '\0' || !std::isfinite(value))
+    throw std::invalid_argument("Expected a finite number");
+  return value;
+}
+
 Options parse_args(int argc, char** argv)
 {
   Options o;
@@ -63,14 +84,14 @@ Options parse_args(int argc, char** argv)
   {
     std::string a = argv[i];
     if (a == "--buffer" && i + 1 < argc)
-      o.buffer_size = std::atoi(argv[++i]);
+      o.buffer_size = parse_positive_int(argv[++i]);
     else if (a == "--seconds" && i + 1 < argc)
-      o.seconds = std::atof(argv[++i]);
+      o.seconds = parse_number(argv[++i]);
     else if (a == "--iters" && i + 1 < argc)
-      o.iterations = std::atoi(argv[++i]);
+      o.iterations = parse_positive_int(argv[++i]);
     else if (a == "--slim" && i + 1 < argc)
     {
-      o.slim = std::atof(argv[++i]);
+      o.slim = parse_number(argv[++i]);
       o.has_slim = true;
       if (o.slim < 0.0 || o.slim > 1.0)
       {
@@ -83,6 +104,8 @@ Options parse_args(int argc, char** argv)
       std::cerr << kUsage;
       std::exit(0);
     }
+    else if (a == "--buffer" || a == "--seconds" || a == "--iters" || a == "--slim")
+      throw std::invalid_argument("Missing value for " + a);
     else
       o.model_paths.push_back(std::move(a));
   }
@@ -239,7 +262,10 @@ void bench_model(const LoadedModel& m, const Options& o)
   std::vector<float> w_gen = m.weights;
   auto generic_dsp = generic_cfg.create(std::move(w_gen), m.sample_rate);
 
-  const int total = static_cast<int>(o.seconds * m.sample_rate);
+  const auto samples = o.seconds * m.sample_rate;
+  if (!(samples >= 1.0 && samples <= std::numeric_limits<int>::max()))
+    throw std::invalid_argument("Duration must produce a positive, representable sample count");
+  const int total = static_cast<int>(samples);
   std::vector<double> input(total);
   std::vector<double> output(total, 0.0);
   for (int i = 0; i < total; i++)
@@ -300,12 +326,22 @@ void bench_model(const LoadedModel& m, const Options& o)
 
 int main(int argc, char** argv)
 {
-  Options o = parse_args(argc, argv);
+  Options o;
+  try
+  {
+    o = parse_args(argc, argv);
+  }
+  catch (const std::invalid_argument& e)
+  {
+    std::cerr << e.what() << '\n' << kUsage;
+    return 1;
+  }
   if (o.model_paths.empty())
   {
     std::cerr << kUsage;
     return 1;
   }
+  bool failed = false;
   for (const auto& p : o.model_paths)
   {
     try
@@ -315,9 +351,10 @@ int main(int argc, char** argv)
     catch (const std::exception& e)
     {
       std::cerr << "[error] " << p << ": " << e.what() << "\n";
+      failed = true;
     }
   }
-  return 0;
+  return failed ? 1 : 0;
 }
 
 #else

@@ -307,44 +307,34 @@ bool is_full_size(const std::vector<wavenet::LayerArrayParams>& params, const st
 } // anonymous namespace
 
 #if NAM_HAS_ATOMIC_SHARED_PTR
-void SlimmableWavenet::_pending_clear_release()
-{
-  _pending_staged.store({}, std::memory_order_release);
-}
-
-std::shared_ptr<SlimmableWavenet::StagedSlimModel> SlimmableWavenet::_pending_load_acquire() const
+std::shared_ptr<const SlimmableWavenet::StagedSlimModel> SlimmableWavenet::_pending_load_acquire() const
 {
   return _pending_staged.load(std::memory_order_acquire);
 }
 
-void SlimmableWavenet::_pending_store_release(std::shared_ptr<StagedSlimModel> p)
+void SlimmableWavenet::_pending_store_release(std::shared_ptr<const StagedSlimModel> p)
 {
   _pending_staged.store(std::move(p), std::memory_order_release);
 }
 
-std::shared_ptr<SlimmableWavenet::StagedSlimModel> SlimmableWavenet::_pending_exchange_take_acq_rel()
+std::shared_ptr<const SlimmableWavenet::StagedSlimModel> SlimmableWavenet::_pending_exchange_take_acq_rel()
 {
   return _pending_staged.exchange({}, std::memory_order_acq_rel);
 }
 #else
-void SlimmableWavenet::_pending_clear_release()
-{
-  std::atomic_store_explicit(&_pending_staged, std::shared_ptr<StagedSlimModel>{}, std::memory_order_release);
-}
-
-std::shared_ptr<SlimmableWavenet::StagedSlimModel> SlimmableWavenet::_pending_load_acquire() const
+std::shared_ptr<const SlimmableWavenet::StagedSlimModel> SlimmableWavenet::_pending_load_acquire() const
 {
   return std::atomic_load_explicit(&_pending_staged, std::memory_order_acquire);
 }
 
-void SlimmableWavenet::_pending_store_release(std::shared_ptr<StagedSlimModel> p)
+void SlimmableWavenet::_pending_store_release(std::shared_ptr<const StagedSlimModel> p)
 {
   std::atomic_store_explicit(&_pending_staged, std::move(p), std::memory_order_release);
 }
 
-std::shared_ptr<SlimmableWavenet::StagedSlimModel> SlimmableWavenet::_pending_exchange_take_acq_rel()
+std::shared_ptr<const SlimmableWavenet::StagedSlimModel> SlimmableWavenet::_pending_exchange_take_acq_rel()
 {
-  return std::atomic_exchange_explicit(&_pending_staged, std::shared_ptr<StagedSlimModel>{}, std::memory_order_acq_rel);
+  return std::atomic_exchange_explicit(&_pending_staged, std::shared_ptr<const StagedSlimModel>{}, std::memory_order_acq_rel);
 }
 #endif
 
@@ -376,6 +366,8 @@ SlimmableWavenet::SlimmableWavenet(std::vector<wavenet::LayerArrayParams> origin
     if (!allowed.empty())
     {
       any_slimmable = true;
+      if (allowed.front() <= 0)
+        throw std::invalid_argument("SlimmableWavenet: allowed channel counts must be positive");
       // Validate sorted
       for (size_t j = 1; j < allowed.size(); j++)
       {
@@ -395,10 +387,9 @@ SlimmableWavenet::SlimmableWavenet(std::vector<wavenet::LayerArrayParams> origin
     throw std::runtime_error("SlimmableWavenet: post-stack head is not supported");
 
   // Build with full channel counts as default (ratio=1.0)
-  std::vector<int> full_channels(_original_params.size());
-  for (size_t i = 0; i < _original_params.size(); i++)
-    full_channels[i] = _original_params[i].channels;
-  _rebuild_model(full_channels);
+  _current_channels = _get_channels_for_slimmable_size(1.0);
+  _requested_channels = _current_channels;
+  _active_model = _create_wavenet_for_channels(_current_channels);
 }
 
 std::vector<int> SlimmableWavenet::_get_channels_for_slimmable_size(const double val) const
@@ -448,50 +439,12 @@ std::unique_ptr<DSP> SlimmableWavenet::_create_wavenet_for_channels(const std::v
   return model;
 }
 
-void SlimmableWavenet::_rebuild_model(const std::vector<int>& target_channels)
-{
-  if (target_channels == _current_channels && _active_model)
-    return;
-
-  _pending_clear_release();
-
-  _active_model = std::shared_ptr<DSP>(_create_wavenet_for_channels(target_channels));
-  _current_channels = target_channels;
-
-  if (_current_buffer_size > 0)
-    _active_model->Reset(_current_sample_rate, _current_buffer_size);
-}
-
-void SlimmableWavenet::_stage_rebuild_model(const std::vector<int>& target_channels)
-{
-  if (target_channels == _current_channels && _active_model)
-  {
-    _pending_clear_release();
-    return;
-  }
-
-  if (auto pending = _pending_load_acquire())
-  {
-    if (pending->channels == target_channels)
-      return;
-  }
-
-  auto pack = std::make_shared<StagedSlimModel>();
-  pack->model = std::shared_ptr<DSP>(_create_wavenet_for_channels(target_channels));
-  pack->channels = target_channels;
-
-  if (_current_buffer_size > 0)
-    pack->model->Reset(_current_sample_rate, _current_buffer_size);
-
-  _pending_store_release(std::move(pack));
-}
-
 void SlimmableWavenet::process(NAM_SAMPLE** input, NAM_SAMPLE** output, const int num_frames)
 {
-  if (auto pack = _pending_exchange_take_acq_rel())
+  if (auto pack = _pending_exchange_take_acq_rel(); pack && pack->channels != _current_channels)
   {
-    _active_model = std::move(pack->model);
-    _current_channels = std::move(pack->channels);
+    _active_model = pack->model;
+    std::copy(pack->channels.begin(), pack->channels.end(), _current_channels.begin());
   }
   if (_active_model)
     _active_model->process(input, output, num_frames);
@@ -499,6 +452,7 @@ void SlimmableWavenet::process(NAM_SAMPLE** input, NAM_SAMPLE** output, const in
 
 void SlimmableWavenet::prewarm()
 {
+  const std::lock_guard<std::mutex> lock(_model_change_mutex);
   if (_active_model)
     _active_model->prewarm();
   if (auto pending = _pending_load_acquire())
@@ -507,6 +461,7 @@ void SlimmableWavenet::prewarm()
 
 void SlimmableWavenet::Reset(const double sampleRate, const int maxBufferSize)
 {
+  const std::lock_guard<std::mutex> lock(_model_change_mutex);
   _current_sample_rate = sampleRate;
   _current_buffer_size = maxBufferSize;
   if (_active_model)
@@ -517,6 +472,7 @@ void SlimmableWavenet::Reset(const double sampleRate, const int maxBufferSize)
 
 void SlimmableWavenet::SetPrewarmOnReset(const bool prewarmOnReset)
 {
+  const std::lock_guard<std::mutex> lock(_model_change_mutex);
   DSP::SetPrewarmOnReset(prewarmOnReset);
   if (_active_model)
     _active_model->SetPrewarmOnReset(prewarmOnReset);
@@ -526,7 +482,16 @@ void SlimmableWavenet::SetPrewarmOnReset(const bool prewarmOnReset)
 
 void SlimmableWavenet::SetSlimmableSize(const double val)
 {
-  _stage_rebuild_model(_get_channels_for_slimmable_size(val));
+  auto target_channels = _get_channels_for_slimmable_size(val);
+  const std::lock_guard<std::mutex> lock(_model_change_mutex);
+  if (target_channels == _requested_channels)
+    return;
+
+  std::shared_ptr<DSP> model = _create_wavenet_for_channels(target_channels);
+  if (_current_buffer_size > 0)
+    model->Reset(_current_sample_rate, _current_buffer_size);
+  _pending_store_release(std::make_shared<const StagedSlimModel>(StagedSlimModel{std::move(model), target_channels}));
+  _requested_channels = std::move(target_channels);
 }
 
 std::vector<double> SlimmableWavenet::GetSlimmableSizeBreakpoints() const

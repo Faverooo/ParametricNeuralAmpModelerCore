@@ -1,7 +1,9 @@
 #include <cassert>
+#include <chrono>
 #include <cmath>
 #include <fstream>
 #include <functional>
+#include <future>
 #include <iostream>
 #include <memory>
 #include <stdexcept>
@@ -42,6 +44,8 @@ public:
   void process(NAM_SAMPLE** input, NAM_SAMPLE** output, const int num_frames) override
   {
     (void)input;
+    if (on_process)
+      on_process();
     process_count++;
     for (int i = 0; i < num_frames; i++)
       output[0][i] = process_value;
@@ -54,6 +58,7 @@ public:
   double reset_sample_rate = 0.0;
   int reset_buffer_size = 0;
   std::function<void()> on_reset;
+  std::function<void()> on_process;
 };
 
 std::unique_ptr<nam::container::ContainerModel> build_counting_container(CountingDSP*& small, CountingDSP*& large)
@@ -446,6 +451,57 @@ void test_container_switch_resets_before_activation()
   assert(small->reset_count == 1);
   assert(value_during_reset == large->process_value);
   assert(process_one_sample(dsp.get()) == small->process_value);
+}
+
+void test_container_selects_linear_before_reset()
+{
+  const nlohmann::json linear{
+    {"version", "0.7.0"}, {"architecture", "Linear"}, {"config", {{"receptive_field", 1}, {"bias", false}}},
+    {"weights", {1.0}}};
+  auto small = nam::get_dsp(linear);
+  std::vector<nam::container::Submodel> submodels;
+  submodels.push_back({0.5, std::move(small)});
+  submodels.push_back({1.0, std::make_unique<nam::DSP>(1, 1, NAM_UNKNOWN_EXPECTED_SAMPLE_RATE)});
+  nam::container::ContainerModel dsp(std::move(submodels), NAM_UNKNOWN_EXPECTED_SAMPLE_RATE);
+  dsp.SetSlimmableSize(0.0);
+  dsp.Reset(44100.0, 64);
+  NAM_SAMPLE input = 0.25;
+  NAM_SAMPLE output = 0.0;
+  auto* input_ptr = &input;
+  auto* output_ptr = &output;
+  dsp.process(&input_ptr, &output_ptr, 1);
+  assert(output == input);
+}
+
+void test_container_waits_before_reusing_an_inflight_submodel()
+{
+  CountingDSP* small = nullptr;
+  CountingDSP* large = nullptr;
+  auto dsp = build_counting_container(small, large);
+  dsp->Reset(48000.0, 64);
+
+  std::promise<void> entered, release, switching;
+  auto release_block = release.get_future();
+  large->on_process = [&] {
+    entered.set_value();
+    release_block.wait();
+  };
+  auto audio = std::async(std::launch::async, [&] { return process_one_sample(dsp.get()); });
+  entered.get_future().wait();
+
+  dsp->SetSlimmableSize(0.0);
+  auto control = std::async(std::launch::async, [&] {
+    switching.set_value();
+    dsp->SetSlimmableSize(1.0);
+  });
+  switching.get_future().wait();
+  const auto readiness = control.wait_for(std::chrono::milliseconds(20));
+  release.set_value();
+  const auto output = audio.get();
+  control.get();
+  assert(readiness == std::future_status::timeout);
+  assert(output == large->process_value);
+  assert(large->reset_count == 2);
 }
 
 } // namespace test_container

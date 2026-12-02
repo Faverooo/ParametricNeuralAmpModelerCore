@@ -179,6 +179,12 @@ void SequentialModel::Reset(const double sampleRate, const int maxBufferSize)
     prewarm();
 }
 
+bool SequentialModel::SupportsArbitrarySampleRate()
+{
+  return std::all_of(_models.begin(), _models.end(),
+                     [](const auto& model) { return model->SupportsArbitrarySampleRate(); });
+}
+
 void SequentialModel::SetPrewarmOnReset(const bool prewarmOnReset)
 {
   DSP::SetPrewarmOnReset(prewarmOnReset);

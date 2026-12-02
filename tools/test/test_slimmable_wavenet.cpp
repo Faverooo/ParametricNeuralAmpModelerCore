@@ -244,6 +244,31 @@ void test_ratio_mapping()
   assert(any_different);
 }
 
+void test_cancelled_size_change_preserves_history()
+{
+  const std::filesystem::path path("example_models/slimmable_wavenet.nam");
+  auto dsp = nam::get_dsp(path);
+  auto reference = nam::get_dsp(path);
+  auto* slimmable = dynamic_cast<nam::SlimmableModel*>(dsp.get());
+  assert(slimmable != nullptr);
+  constexpr int frames = 64;
+  dsp->Reset(48000.0, frames);
+  reference->Reset(48000.0, frames);
+  std::vector<NAM_SAMPLE> input(frames, 0.1), actual(frames), expected(frames);
+  auto* in = input.data();
+  auto* out = actual.data();
+  auto* ref = expected.data();
+  dsp->process(&in, &out, frames);
+  reference->process(&in, &ref, frames);
+
+  slimmable->SetSlimmableSize(0.0);
+  slimmable->SetSlimmableSize(1.0);
+  dsp->process(&in, &out, frames);
+  reference->process(&in, &ref, frames);
+  for (int i = 0; i < frames; ++i)
+    assert(std::abs(actual[i] - expected[i]) < 1e-6);
+}
+
 void test_slimmable_breakpoints()
 {
   auto dsp = nam::get_dsp(std::filesystem::path("example_models/slimmable_wavenet.nam"));

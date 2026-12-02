@@ -159,7 +159,7 @@ protected:
   Eigen::MatrixXf _head_output; // (out_channels, num_frames)
   _Head _head;
   void _verify_weights(const int channels, const std::vector<int>& dilations, const bool batchnorm,
-                       const size_t actual_weights);
+                       const size_t actual_weights, const int groups = 1);
   void _update_buffers_(NAM_SAMPLE** input, const int num_frames) override;
   void _rewind_buffers_() override;
 

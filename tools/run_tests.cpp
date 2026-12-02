@@ -267,6 +267,7 @@ int main()
   test_lstm::test_lstm_large_hidden_size();
   test_lstm::test_lstm_different_input_size();
   test_lstm::test_lstm_state_evolution();
+  test_lstm::test_lstm_reset_restores_initial_state();
   test_lstm::test_lstm_no_layers();
 
   // LSTM real-time safety tests (issue #218)
@@ -359,6 +360,8 @@ int main()
   test_container::test_container_default_is_max_size();
   test_container::test_container_reset_only_resets_active_submodel();
   test_container::test_container_switch_resets_before_activation();
+  test_container::test_container_selects_linear_before_reset();
+  test_container::test_container_waits_before_reusing_an_inflight_submodel();
 
   // Sequential tests
   test_sequential::test_sequential_loads_canonical_container_envelope();
@@ -389,6 +392,7 @@ int main()
   test_slimmable_wavenet::test_boundary_values();
   test_slimmable_wavenet::test_default_is_max_size();
   test_slimmable_wavenet::test_ratio_mapping();
+  test_slimmable_wavenet::test_cancelled_size_change_preserves_history();
   test_slimmable_wavenet::test_slimmable_breakpoints();
   test_slimmable_wavenet::test_from_json();
   test_slimmable_wavenet::test_wavenet_without_slimmable_loads_as_regular();

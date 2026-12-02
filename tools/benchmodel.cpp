@@ -1,5 +1,6 @@
 #include <iostream>
 #include <chrono>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
@@ -40,7 +41,7 @@ int main(int argc, char* argv[])
       }
       char* end = nullptr;
       slimValue = std::strtod(argv[i + 1], &end);
-      if (end == argv[i + 1] || *end != '\0' || slimValue < 0.0 || slimValue > 1.0)
+      if (end == argv[i + 1] || *end != '\0' || !std::isfinite(slimValue) || slimValue < 0.0 || slimValue > 1.0)
       {
         std::cerr << "Error: --slim value must be a number between 0.0 and 1.0\n";
         return 1;
@@ -101,7 +102,8 @@ int main(int argc, char* argv[])
   }
 
   size_t bufferSize = AUDIO_BUFFER_SIZE;
-  model->Reset(model->GetExpectedSampleRate(), bufferSize);
+  const auto modelSampleRate = model->GetExpectedSampleRate();
+  model->Reset(modelSampleRate > 0 ? modelSampleRate : 48000.0, bufferSize);
   size_t numBuffers = (48000 / bufferSize) * 2;
 
   // Allocate multi-channel buffers

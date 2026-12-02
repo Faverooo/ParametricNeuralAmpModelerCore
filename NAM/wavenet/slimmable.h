@@ -1,6 +1,7 @@
 #pragma once
 
 #include <memory>
+#include <mutex>
 #include <vector>
 
 // std::atomic<std::shared_ptr<T>> requires C++20 library support (libstdc++ >= GCC 12).
@@ -39,6 +40,9 @@ namespace slimmable_wavenet
 /// slot (release). process() takes the slot (acquire/release) and installs the new WaveNet
 /// before DSP. libc++ uses std::atomic_* free functions on shared_ptr; other STLs use
 /// std::atomic<std::shared_ptr<…>>.
+///
+/// Size changes may run concurrently with process(). Call Reset(), prewarm(), and
+/// SetPrewarmOnReset() with processing stopped, as with the underlying WaveNet.
 class SlimmableWavenet : public DSP, public SlimmableModel
 {
 public:
@@ -73,8 +77,7 @@ private:
   bool _with_head;
   nlohmann::json _condition_dsp_json;
   std::vector<float> _full_weights;
-  /// Shared ownership so a staged model can be moved onto the active slot without
-  /// transferring from a concurrent writer.
+  /// Shared ownership allows the audio thread to adopt a model without modifying the published pack.
   std::shared_ptr<DSP> _active_model;
 
   struct StagedSlimModel
@@ -83,25 +86,23 @@ private:
     std::vector<int> channels;
   };
 #if NAM_HAS_ATOMIC_SHARED_PTR
-  std::atomic<std::shared_ptr<StagedSlimModel>> _pending_staged;
+  std::atomic<std::shared_ptr<const StagedSlimModel>> _pending_staged;
 #else
   /// Staged model; synchronized via deprecated std::atomic_* overloads for shared_ptr only.
-  std::shared_ptr<StagedSlimModel> _pending_staged;
+  std::shared_ptr<const StagedSlimModel> _pending_staged;
 #endif
 
   std::vector<int> _current_channels;
+  std::mutex _model_change_mutex;
+  std::vector<int> _requested_channels;
   int _current_buffer_size = 0;
   double _current_sample_rate = 0.0;
 
   std::vector<int> _get_channels_for_slimmable_size(const double val) const;
   std::unique_ptr<DSP> _create_wavenet_for_channels(const std::vector<int>& target_channels);
-  void _rebuild_model(const std::vector<int>& target_channels);
-  void _stage_rebuild_model(const std::vector<int>& target_channels);
-
-  void _pending_clear_release();
-  std::shared_ptr<StagedSlimModel> _pending_load_acquire() const;
-  void _pending_store_release(std::shared_ptr<StagedSlimModel> p);
-  std::shared_ptr<StagedSlimModel> _pending_exchange_take_acq_rel();
+  std::shared_ptr<const StagedSlimModel> _pending_load_acquire() const;
+  void _pending_store_release(std::shared_ptr<const StagedSlimModel> p);
+  std::shared_ptr<const StagedSlimModel> _pending_exchange_take_acq_rel();
 };
 
 // Config / registration

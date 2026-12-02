@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <cctype>
 #include <iostream>
+#include <limits>
 #include <mutex>
 #include <regex>
 #include <sstream>
@@ -135,7 +136,18 @@ std::vector<float> GetWeights(nlohmann::json const& j)
   auto it = j.find("weights");
   if (it != j.end())
   {
-    return *it;
+    const auto& values = it->get_ref<const nlohmann::json::array_t&>();
+    const double limit = std::numeric_limits<float>::max();
+    std::vector<float> weights;
+    weights.reserve(values.size());
+    for (const auto& value : values)
+    {
+      const double weight = value.get<double>();
+      if (!(weight >= -limit && weight <= limit))
+        throw std::invalid_argument("Model weights must be finite floats.");
+      weights.push_back(static_cast<float>(weight));
+    }
+    return weights;
   }
   else
     throw std::runtime_error("Corrupted model file is missing weights.");
@@ -150,9 +162,9 @@ void populate_dsp_data(const nlohmann::json& config, dspData& returnedConfig)
 
   returnedConfig.version = config["version"].get<std::string>();
   returnedConfig.architecture = config["architecture"].get<std::string>();
-  returnedConfig.config = config_json;
+  returnedConfig.config = std::move(config_json);
   returnedConfig.metadata = config.value("metadata", nlohmann::json());
-  returnedConfig.weights = weights;
+  returnedConfig.weights = std::move(weights);
   returnedConfig.expected_sample_rate = nam::get_sample_rate_from_nam_file(config);
 }
 
@@ -165,7 +177,8 @@ std::unique_ptr<DSP> get_dsp(const std::filesystem::path config_filename, DspLoa
 std::unique_ptr<DSP> get_dsp(const nlohmann::json& config, DspLoadOptions options)
 {
   dspData temp;
-  return get_dsp(config, temp, options);
+  populate_dsp_data(config, temp);
+  return get_dsp(temp, options);
 }
 
 std::unique_ptr<DSP> get_dsp(const std::filesystem::path config_filename, dspData& returnedConfig,
@@ -194,10 +207,7 @@ std::unique_ptr<DSP> get_dsp(const std::filesystem::path config_filename, dspDat
     populate_dsp_data(j, returnedConfig);
   }
 
-  /*Copy to a new dsp_config object for get_dsp below,
-   since not sure if weights actually get modified as being non-const references on some
-   model constructors inside get_dsp(dsp_config& conf).
-   We need to return unmodified version of dsp_config via returnedConfig.*/
+  // Construction consumes the weights. Keep the returned configuration intact.
   dspData conf = returnedConfig;
 
   return get_dsp(conf, options);
@@ -207,10 +217,7 @@ std::unique_ptr<DSP> get_dsp(const nlohmann::json& config, dspData& returnedConf
 {
   populate_dsp_data(config, returnedConfig);
 
-  /*Copy to a new dsp_config object for get_dsp below,
-   since not sure if weights actually get modified as being non-const references on some
-   model constructors inside get_dsp(dsp_config& conf).
-   We need to return unmodified version of dsp_config via returnedConfig.*/
+  // Construction consumes the weights. Keep the returned configuration intact.
   dspData conf = returnedConfig;
 
   return get_dsp(conf, options);

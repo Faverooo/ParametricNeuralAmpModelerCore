@@ -403,6 +403,31 @@ void test_lstm_state_evolution()
   }
 }
 
+void test_lstm_reset_restores_initial_state()
+{
+  auto weights = create_lstm_weights(1, 1, 4, 1);
+  weights[4 * 4 * (1 + 4) + 4 * 4] = 0.25f; // First initial hidden state element.
+  nam::lstm::LSTM lstm(1, 1, 1, 1, 4, weights, 48000.0);
+  lstm.SetPrewarmOnReset(false);
+  lstm.Reset(48000.0, 64);
+
+  NAM_SAMPLE input = 0.0;
+  NAM_SAMPLE expected = 0.0;
+  auto* input_ptr = &input;
+  auto* expected_ptr = &expected;
+  lstm.process(&input_ptr, &expected_ptr, 1);
+  input = 1.0;
+  NAM_SAMPLE actual = 0.0;
+  auto* actual_ptr = &actual;
+  for (int i = 0; i < 16; ++i)
+    lstm.process(&input_ptr, &actual_ptr, 1);
+
+  lstm.Reset(48000.0, 64);
+  input = 0.0;
+  lstm.process(&input_ptr, &actual_ptr, 1);
+  assert(std::abs(expected - actual) < 1e-8);
+}
+
 // Test LSTM with no layers (edge case)
 void test_lstm_no_layers()
 {
